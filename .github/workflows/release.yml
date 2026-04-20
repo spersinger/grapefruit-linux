@@ -4,6 +4,19 @@ on:
   push:
     tags:
       - 'v*'
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: 'Platform to build'
+        required: true
+        default: 'linux'
+        type: choice
+        options:
+          - linux
+          - macos-arm
+          - macos-x64
+          - windows
+          - all
 
 permissions:
   contents: write
@@ -12,23 +25,9 @@ env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
 jobs:
-  build:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: macos-latest
-            rust_target: aarch64-apple-darwin
-            sidecar_name: grapefruit-sidecar-aarch64-apple-darwin
-          - platform: macos-latest
-            rust_target: x86_64-apple-darwin
-            sidecar_name: grapefruit-sidecar-x86_64-apple-darwin
-          - platform: windows-latest
-            rust_target: x86_64-pc-windows-msvc
-            sidecar_name: grapefruit-sidecar-x86_64-pc-windows-msvc.exe
-
-    runs-on: ${{ matrix.platform }}
-
+  build-linux:
+    runs-on: ubuntu-22.04
+    if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && (inputs.platform == 'linux' || inputs.platform == 'all'))
     steps:
       - uses: actions/checkout@v4
 
@@ -45,7 +44,7 @@ jobs:
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.rust_target }}
+          targets: x86_64-unknown-linux-gnu
 
       - name: Rust cache
         uses: swatinem/rust-cache@v2
@@ -70,41 +69,217 @@ jobs:
       - name: Rename sidecar binary
         run: |
           cd src-tauri/binaries
-          if [ "${{ runner.os }}" = "Windows" ]; then
-            mv grapefruit-sidecar.exe "${{ matrix.sidecar_name }}"
-          else
-            mv grapefruit-sidecar "${{ matrix.sidecar_name }}"
-            chmod +x "${{ matrix.sidecar_name }}"
-          fi
+          mv grapefruit-sidecar grapefruit-sidecar-x86_64-unknown-linux-gnu
+          chmod +x grapefruit-sidecar-x86_64-unknown-linux-gnu
         shell: bash
 
       - name: Install Tauri CLI
         run: npm install -g @tauri-apps/cli
 
       - name: Build Tauri app
-        run: npx tauri build --target ${{ matrix.rust_target }}
+        run: npx tauri build --target x86_64-unknown-linux-gnu
         env:
           TAURI_SIGNING_PRIVATE_KEY: ''
 
-      - name: Upload macOS artifacts
-        if: runner.os == 'macOS'
+      - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: macos-${{ matrix.rust_target }}
+          name: linux-AppImage
           path: |
-            src-tauri/target/${{ matrix.rust_target }}/release/bundle/dmg/*.dmg
+            src-tauri/target/x86_64-unknown-linux-gnu/release/bundle/appimage/*.AppImage
 
-      - name: Upload Windows artifacts
-        if: runner.os == 'Windows'
+  build-macos-arm:
+    runs-on: macos-latest
+    if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && (inputs.platform == 'macos-arm' || inputs.platform == 'all'))
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Install Python dependencies
+        run: |
+          cd python
+          pip install -r requirements.txt
+          pip install pyinstaller
+
+      - name: Build Python sidecar
+        run: |
+          cd python
+          pyinstaller grapefruit-sidecar.spec --distpath ../src-tauri/binaries/
+        shell: bash
+
+      - name: Rename sidecar binary
+        run: |
+          cd src-tauri/binaries
+          mv grapefruit-sidecar grapefruit-sidecar-aarch64-apple-darwin
+          chmod +x grapefruit-sidecar-aarch64-apple-darwin
+        shell: bash
+
+      - name: Install Tauri CLI
+        run: npm install -g @tauri-apps/cli
+
+      - name: Build Tauri app
+        run: npx tauri build --target aarch64-apple-darwin
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ''
+
+      - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: windows-${{ matrix.rust_target }}
+          name: macos-arm
           path: |
-            src-tauri/target/${{ matrix.rust_target }}/release/bundle/nsis/*.exe
+            src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg
+
+  build-macos-x64:
+    runs-on: macos-latest
+    if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && (inputs.platform == 'macos-x64' || inputs.platform == 'all'))
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-apple-darwin
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Install Python dependencies
+        run: |
+          cd python
+          pip install -r requirements.txt
+          pip install pyinstaller
+
+      - name: Build Python sidecar
+        run: |
+          cd python
+          pyinstaller grapefruit-sidecar.spec --distpath ../src-tauri/binaries/
+        shell: bash
+
+      - name: Rename sidecar binary
+        run: |
+          cd src-tauri/binaries
+          mv grapefruit-sidecar grapefruit-sidecar-x86_64-apple-darwin
+          chmod +x grapefruit-sidecar-x86_64-apple-darwin
+        shell: bash
+
+      - name: Install Tauri CLI
+        run: npm install -g @tauri-apps/cli
+
+      - name: Build Tauri app
+        run: npx tauri build --target x86_64-apple-darwin
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ''
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-x64
+          path: |
+            src-tauri/target/x86_64-apple-darwin/release/bundle/dmg/*.dmg
+
+  build-windows:
+    runs-on: windows-latest
+    if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && (inputs.platform == 'windows' || inputs.platform == 'all'))
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Install Python dependencies
+        run: |
+          cd python
+          pip install -r requirements.txt
+          pip install pyinstaller
+
+      - name: Build Python sidecar
+        run: |
+          cd python
+          pyinstaller grapefruit-sidecar.spec --distpath ../src-tauri/binaries/
+        shell: bash
+
+      - name: Rename sidecar binary
+        run: |
+          cd src-tauri/binaries
+          mv grapefruit-sidecar.exe grapefruit-sidecar-x86_64-pc-windows-msvc.exe
+        shell: bash
+
+      - name: Install Tauri CLI
+        run: npm install -g @tauri-apps/cli
+
+      - name: Build Tauri app
+        run: npx tauri build --target x86_64-pc-windows-msvc
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ''
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-exe
+          path: |
+            src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
 
   release:
-    needs: build
+    needs: [build-linux, build-macos-arm, build-macos-x64, build-windows]
     runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/v')
     steps:
       - uses: actions/checkout@v4
 
@@ -121,3 +296,4 @@ jobs:
           files: |
             artifacts/**/*.dmg
             artifacts/**/*.exe
+            artifacts/**/*.AppImage
